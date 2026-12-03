@@ -7,15 +7,14 @@ namespace esn\components\secrets\controller\api;
 use DateInterval;
 use DateTime;
 use DateTimeZone;
-use esn\components\secrets\Base64Url;
 use esn\components\secrets\forms\SecretsValidators;
+use esn\components\secrets\input\SecretRequestInput;
 use esn\components\secrets\SecretLogger;
 use esn\components\secrets\SecretsApiKeyAccessTrait;
 use esn\components\secrets\SecretsHookDispatchTrait;
 use esn\components\secrets\SecretsLimitsInterface;
 use esn\components\secrets\services\SecretsApiKeyService;
 use esn\components\secrets\services\SecretService;
-use esn\core\helper\StringHelper;
 use esn\core\http\ApiApplication;
 use esn\core\http\FormValidation;
 use esn\core\http\Http;
@@ -24,6 +23,7 @@ use esn\core\http\ProofOfWorkConfig;
 use esn\core\http\RateLimit;
 use esn\core\http\RateLimitConfig;
 use esn\core\http\Route;
+use esn\core\input\ReadsInput;
 use esn\core\security\CsrfExemptEndpoint;
 use esn\core\security\PubliclyAccessibleEndpoint;
 use InvalidArgumentException;
@@ -36,6 +36,7 @@ class CreateRequest extends ApiApplication implements FormValidation, ProofOfWor
 {
     use SecretsApiKeyAccessTrait;
     use SecretsHookDispatchTrait;
+    use ReadsInput;
 
     #[Inject]
     protected SecretService $secretService;
@@ -84,31 +85,17 @@ class CreateRequest extends ApiApplication implements FormValidation, ProofOfWor
             return $apiKeyErrors;
         }
 
-        $body = $this->request->getRequest();
-        $errors = [];
-
-        $requesterPub = $body->get('requester_pub');
-        if (! StringHelper::isString($requesterPub)) {
-            $errors['requester_pub'] = 'Must be a string';
-        } else {
-            $pubError = SecretsValidators::validateBase64Exact($requesterPub, SecretService::PUBKEY_LENGTH);
-            if ($pubError !== null) {
-                $errors['requester_pub'] = $pubError;
-            }
+        $errors = $this->inputErrors(SecretRequestInput::class);
+        if ($errors !== []) {
+            return $errors;
         }
 
-        $ttl = $body->get('ttl_seconds');
-        $ttlError = SecretsValidators::validateTtl($ttl, $this->getMaxTtlSeconds());
+        $ttlError = SecretsValidators::validateTtl($this->input(SecretRequestInput::class)->getTtlSeconds(), $this->getMaxTtlSeconds());
         if ($ttlError !== null) {
-            $errors['ttl_seconds'] = $ttlError;
+            return ['ttl_seconds' => $ttlError];
         }
 
-        $attachmentsAllowedError = SecretsValidators::validateBoolean($body->get('attachments_allowed'));
-        if ($attachmentsAllowedError !== null) {
-            $errors['attachments_allowed'] = $attachmentsAllowedError;
-        }
-
-        return $errors;
+        return [];
     }
 
     private function getMaxTtlSeconds(): int
@@ -129,10 +116,9 @@ class CreateRequest extends ApiApplication implements FormValidation, ProofOfWor
         return SecretService::DEFAULT_MAX_ATTACHMENT_BYTES;
     }
 
-    private function resolveRequestMaxAttachmentBytes(): int
+    private function resolveRequestMaxAttachmentBytes(SecretRequestInput $input): int
     {
-        $body = $this->request->getRequest();
-        if (! SecretsValidators::isTruthyBoolean($body->get('attachments_allowed'))) {
+        if (! $input->allowsAttachments()) {
             return 0;
         }
 
@@ -142,10 +128,9 @@ class CreateRequest extends ApiApplication implements FormValidation, ProofOfWor
     public function getData(): array
     {
         try {
-            $body = $this->request->getRequest();
-
-            $requesterPub = Base64Url::decode((string) $body->get('requester_pub')) ?? '';
-            $ttl = (int) $body->get('ttl_seconds');
+            $input = $this->input(SecretRequestInput::class);
+            $requesterPub = $input->getRequesterPublicKey();
+            $ttl = $input->getTtlSeconds();
 
             $expiresAt = new DateTime('now', new DateTimeZone('UTC'));
             $expiresAt->add(new DateInterval('PT' . $ttl . 'S'));
@@ -155,7 +140,7 @@ class CreateRequest extends ApiApplication implements FormValidation, ProofOfWor
                 return $quotaDenial;
             }
 
-            $maxAttachmentBytes = $this->resolveRequestMaxAttachmentBytes();
+            $maxAttachmentBytes = $this->resolveRequestMaxAttachmentBytes($input);
 
             $request = $this->secretService->createRequest($requesterPub, $expiresAt, $maxAttachmentBytes);
 

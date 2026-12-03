@@ -7,15 +7,14 @@ namespace esn\components\secrets\controller\api;
 use DateInterval;
 use DateTime;
 use DateTimeZone;
-use esn\components\secrets\Base64Url;
 use esn\components\secrets\forms\SecretsValidators;
+use esn\components\secrets\input\SecretInput;
 use esn\components\secrets\SecretLogger;
 use esn\components\secrets\SecretsApiKeyAccessTrait;
 use esn\components\secrets\SecretsHookDispatchTrait;
 use esn\components\secrets\SecretsLimitsInterface;
 use esn\components\secrets\services\SecretsApiKeyService;
 use esn\components\secrets\services\SecretService;
-use esn\core\helper\StringHelper;
 use esn\core\http\ApiApplication;
 use esn\core\http\FormValidation;
 use esn\core\http\Http;
@@ -24,6 +23,7 @@ use esn\core\http\ProofOfWorkConfig;
 use esn\core\http\RateLimit;
 use esn\core\http\RateLimitConfig;
 use esn\core\http\Route;
+use esn\core\input\ReadsInput;
 use esn\core\security\CsrfExemptEndpoint;
 use esn\core\security\PubliclyAccessibleEndpoint;
 use InvalidArgumentException;
@@ -36,6 +36,7 @@ class Create extends ApiApplication implements FormValidation, ProofOfWork, Rate
 {
     use SecretsApiKeyAccessTrait;
     use SecretsHookDispatchTrait;
+    use ReadsInput;
 
     #[Inject]
     protected SecretService $secretService;
@@ -84,38 +85,23 @@ class Create extends ApiApplication implements FormValidation, ProofOfWork, Rate
             return $apiKeyErrors;
         }
 
-        $body = $this->request->getRequest();
-        $errors = [];
-
-        $ciphertext = $body->get('ciphertext');
-        if (! StringHelper::isString($ciphertext)) {
-            $errors['ciphertext'] = 'Must be a string';
-        } else {
-            $ciphertextError = SecretsValidators::validateBase64($ciphertext, 1, SecretService::MAX_CIPHERTEXT_BYTES);
-            if ($ciphertextError !== null) {
-                $errors['ciphertext'] = $ciphertextError;
-            }
+        $errors = $this->inputErrors(SecretInput::class);
+        if ($errors !== []) {
+            return $errors;
         }
 
-        $nonce = $body->get('nonce');
-        if (! StringHelper::isString($nonce)) {
-            $errors['nonce'] = 'Must be a string';
-        } else {
-            $nonceError = SecretsValidators::validateBase64Exact($nonce, SecretService::NONCE_LENGTH);
-            if ($nonceError !== null) {
-                $errors['nonce'] = $nonceError;
-            }
+        $input = $this->input(SecretInput::class);
+        $ciphertext = $input->getEncodedCiphertext();
+        $ciphertextError = SecretsValidators::validateBase64($ciphertext, 1, SecretService::MAX_CIPHERTEXT_BYTES);
+        if ($ciphertextError !== null) {
+            $errors['ciphertext'] = $ciphertextError;
         }
-
-        $ttl = $body->get('ttl_seconds');
-        $ttlError = SecretsValidators::validateTtl($ttl, $this->getMaxTtlSeconds());
+        $ttlError = SecretsValidators::validateTtl($input->getTtlSeconds(), $this->getMaxTtlSeconds());
         if ($ttlError !== null) {
             $errors['ttl_seconds'] = $ttlError;
         }
 
-        $errors = array_merge($errors, SecretsValidators::validateAttachmentFields($body, $this->getMaxAttachmentBytes()));
-
-        return $errors;
+        return [...$errors, ...SecretsValidators::validateAttachmentFields($input->getAttachment(), $this->getMaxAttachmentBytes())];
     }
 
     private function getMaxTtlSeconds(): int
@@ -144,30 +130,23 @@ class Create extends ApiApplication implements FormValidation, ProofOfWork, Rate
                 return $quotaDenial;
             }
 
-            $body = $this->request->getRequest();
-
-            $ciphertext = Base64Url::decode((string) $body->get('ciphertext')) ?? '';
-            $nonce = Base64Url::decode((string) $body->get('nonce')) ?? '';
-            $ttl = (int) $body->get('ttl_seconds');
+            $input = $this->input(SecretInput::class);
+            $ciphertext = $input->getCiphertext();
+            $nonce = $input->getNonce();
+            $ttl = $input->getTtlSeconds();
 
             $expiresAt = new DateTime('now', new DateTimeZone('UTC'));
             $expiresAt->add(new DateInterval('PT' . $ttl . 'S'));
 
-            $attachmentCiphertextRaw = $body->get('attachment_ciphertext');
-            $attachmentNonceRaw = $body->get('attachment_nonce');
-            $attachmentMetaRaw = $body->get('attachment_meta');
-
-            $attachmentCiphertext = StringHelper::isString($attachmentCiphertextRaw) ? Base64Url::decode($attachmentCiphertextRaw) : null;
-            $attachmentNonce = StringHelper::isString($attachmentNonceRaw) ? Base64Url::decode($attachmentNonceRaw) : null;
-            $attachmentMeta = StringHelper::isString($attachmentMetaRaw) ? Base64Url::decode($attachmentMetaRaw) : null;
+            $attachment = $input->getAttachment();
 
             $secret = $this->secretService->createSecret(
                 $ciphertext,
                 $nonce,
                 $expiresAt,
-                $attachmentCiphertext,
-                $attachmentNonce,
-                $attachmentMeta,
+                $attachment->decodedCiphertext(),
+                $attachment->decodedNonce(),
+                $attachment->decodedMeta(),
                 $this->getMaxAttachmentBytes(),
             );
 

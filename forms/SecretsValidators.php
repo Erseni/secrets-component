@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace esn\components\secrets\forms;
 
 use esn\components\secrets\Base64Url;
+use esn\components\secrets\input\SecretAttachment;
 use esn\components\secrets\services\SecretService;
 use esn\core\helper\StringHelper;
-use Symfony\Component\HttpFoundation\ParameterBag;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
 final class SecretsValidators
 {
@@ -42,21 +43,26 @@ final class SecretsValidators
         return null;
     }
 
+    public static function rejectInvalidBase64(ExecutionContextInterface $context, string $field, ?string $error): void
+    {
+        if ($error !== null) {
+            $context->buildViolation($error)->atPath($field)->addViolation();
+        }
+    }
+
     /**
      * @return array<string, string>
      */
-    public static function validateAttachmentFields(ParameterBag $body, int $maxAttachmentBytes): array
+    public static function validateAttachmentFields(SecretAttachment $attachment, int $maxAttachmentBytes): array
     {
         $errors = [];
 
-        $attachmentCiphertext = $body->get('attachment_ciphertext');
-        $attachmentNonce = $body->get('attachment_nonce');
-        $attachmentMeta = $body->get('attachment_meta');
-
-        $hasAttachment = $attachmentCiphertext !== null || $attachmentNonce !== null || $attachmentMeta !== null;
-        if (! $hasAttachment) {
+        if (! $attachment->isPresent()) {
             return $errors;
         }
+        $attachmentCiphertext = $attachment->ciphertext;
+        $attachmentNonce = $attachment->nonce;
+        $attachmentMeta = $attachment->meta;
 
         if ($maxAttachmentBytes <= 0) {
             $errors['attachment'] = 'attachments_not_allowed';
@@ -96,23 +102,6 @@ final class SecretsValidators
         }
 
         return $errors;
-    }
-
-    public static function validateBoolean(mixed $value): ?string
-    {
-        if ($value === null || $value === '' || is_bool($value)) {
-            return null;
-        }
-        if ($value === 0 || $value === 1 || $value === '0' || $value === '1') {
-            return null;
-        }
-
-        return 'Must be a boolean';
-    }
-
-    public static function isTruthyBoolean(mixed $value): bool
-    {
-        return $value === true || $value === 1 || $value === '1';
     }
 
     private static function exceedsEncodedLimit(mixed $value, int $maxBytes): bool

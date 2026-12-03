@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace esn\components\secrets\controller\api;
 
-use esn\components\secrets\Base64Url;
 use esn\components\secrets\forms\SecretsValidators;
+use esn\components\secrets\input\FulfillmentInput;
 use esn\components\secrets\SecretLogger;
 use esn\components\secrets\SecretsHookDispatchTrait;
 use esn\components\secrets\services\SecretService;
@@ -15,11 +15,11 @@ use esn\core\http\Http;
 use esn\core\http\RateLimit;
 use esn\core\http\RateLimitConfig;
 use esn\core\http\Route;
+use esn\core\input\ReadsInput;
 use InvalidArgumentException;
 use rg\injektor\attributes\Inject;
 use rg\injektor\attributes\Service;
 use Throwable;
-use esn\core\helper\StringHelper;
 use esn\components\secrets\entities\SecretRequest;
 use esn\core\security\PubliclyAccessibleEndpoint;
 
@@ -27,6 +27,7 @@ use esn\core\security\PubliclyAccessibleEndpoint;
 class Fulfill extends ApiApplication implements FormValidation, RateLimit, PubliclyAccessibleEndpoint
 {
     use SecretsHookDispatchTrait;
+    use ReadsInput;
 
     #[Inject]
     protected SecretService $secretService;
@@ -63,45 +64,17 @@ class Fulfill extends ApiApplication implements FormValidation, RateLimit, Publi
 
     public function validate(): array
     {
-        $body = $this->request->getRequest();
-        $errors = [];
-
-        $fillerPub = $body->get('filler_pub');
-        if (! StringHelper::isString($fillerPub)) {
-            $errors['filler_pub'] = 'Must be a string';
-        } else {
-            $fillerPubError = SecretsValidators::validateBase64Exact($fillerPub, SecretService::PUBKEY_LENGTH);
-            if ($fillerPubError !== null) {
-                $errors['filler_pub'] = $fillerPubError;
-            }
-        }
-
-        $ciphertext = $body->get('ciphertext');
-        if (! StringHelper::isString($ciphertext)) {
-            $errors['ciphertext'] = 'Must be a string';
-        } else {
-            $ciphertextError = SecretsValidators::validateBase64($ciphertext, 1, SecretService::MAX_CIPHERTEXT_BYTES);
-            if ($ciphertextError !== null) {
-                $errors['ciphertext'] = $ciphertextError;
-            }
-        }
-
-        $nonce = $body->get('nonce');
-        if (! StringHelper::isString($nonce)) {
-            $errors['nonce'] = 'Must be a string';
-        } else {
-            $nonceError = SecretsValidators::validateBase64Exact($nonce, SecretService::NONCE_LENGTH);
-            if ($nonceError !== null) {
-                $errors['nonce'] = $nonceError;
-            }
+        $errors = $this->inputErrors(FulfillmentInput::class);
+        if ($errors !== []) {
+            return $errors;
         }
 
         $maxAttachmentBytes = $this->getMaxAttachmentBytes();
-        if ($maxAttachmentBytes !== null) {
-            $errors = array_merge($errors, SecretsValidators::validateAttachmentFields($body, $maxAttachmentBytes));
+        if ($maxAttachmentBytes === null) {
+            return [];
         }
 
-        return $errors;
+        return SecretsValidators::validateAttachmentFields($this->input(FulfillmentInput::class)->getAttachment(), $maxAttachmentBytes);
     }
 
     private function getMaxAttachmentBytes(): ?int
@@ -123,28 +96,17 @@ class Fulfill extends ApiApplication implements FormValidation, RateLimit, Publi
     {
         try {
             $token = (string) $this->request->getPathParam('token');
-            $body = $this->request->getRequest();
-
-            $fillerPub = Base64Url::decode((string) $body->get('filler_pub')) ?? '';
-            $ciphertext = Base64Url::decode((string) $body->get('ciphertext')) ?? '';
-            $nonce = Base64Url::decode((string) $body->get('nonce')) ?? '';
-
-            $attachmentCiphertextRaw = $body->get('attachment_ciphertext');
-            $attachmentNonceRaw = $body->get('attachment_nonce');
-            $attachmentMetaRaw = $body->get('attachment_meta');
-
-            $attachmentCiphertext = StringHelper::isString($attachmentCiphertextRaw) ? Base64Url::decode($attachmentCiphertextRaw) : null;
-            $attachmentNonce = StringHelper::isString($attachmentNonceRaw) ? Base64Url::decode($attachmentNonceRaw) : null;
-            $attachmentMeta = StringHelper::isString($attachmentMetaRaw) ? Base64Url::decode($attachmentMetaRaw) : null;
+            $input = $this->input(FulfillmentInput::class);
+            $attachment = $input->getAttachment();
 
             $success = $this->secretService->fulfillRequest(
                 $token,
-                $fillerPub,
-                $ciphertext,
-                $nonce,
-                $attachmentCiphertext,
-                $attachmentNonce,
-                $attachmentMeta,
+                $input->getFillerPublicKey(),
+                $input->getCiphertext(),
+                $input->getNonce(),
+                $attachment->decodedCiphertext(),
+                $attachment->decodedNonce(),
+                $attachment->decodedMeta(),
                 $this->getMaxAttachmentBytes() ?? 0,
             );
 
