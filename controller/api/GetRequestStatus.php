@@ -61,12 +61,12 @@ class GetRequestStatus extends ApiApplication implements RateLimit, PubliclyAcce
             }
 
             return [
-                'status' => $status['status'],
-                'kind' => $status['kind'],
-                'created_at' => $status['createdAt']->format(DATE_ATOM),
-                'expires_at' => $status['expiresAt']->format(DATE_ATOM),
-                'fulfilled_at' => $status['fulfilledAt']?->format(DATE_ATOM),
-                'retrieved_at' => $status['retrievedAt']?->format(DATE_ATOM),
+                'status' => $status->status,
+                'kind' => $status->kind,
+                'created_at' => $status->createdAt->format(DATE_ATOM),
+                'expires_at' => $status->expiresAt->format(DATE_ATOM),
+                'fulfilled_at' => $status->fulfilledAt?->format(DATE_ATOM),
+                'retrieved_at' => $status->retrievedAt?->format(DATE_ATOM),
             ];
         } catch (Throwable $e) {
             $this->secretLogger->logException($e);

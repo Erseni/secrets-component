@@ -476,25 +476,19 @@ class SecretService
         ]);
     }
 
-    /**
-     * @return array{kind: string, status: string, createdAt: DateTime, expiresAt: DateTime, fulfilledAt: DateTime|null, retrievedAt: DateTime|null}|null
-     */
-    public function getSecretStatus(string $token): ?array
+    public function getSecretStatus(string $token): ?SecretStatusSnapshot
     {
         return $this->loadStatus(SecretStatus::KIND_SECRET, $token);
     }
 
-    /**
-     * @return array{kind: string, status: string, createdAt: DateTime, expiresAt: DateTime, fulfilledAt: DateTime|null, retrievedAt: DateTime|null}|null
-     */
-    public function getRequestStatus(string $token): ?array
+    public function getRequestStatus(string $token): ?SecretStatusSnapshot
     {
         return $this->loadStatus(SecretStatus::KIND_REQUEST, $token);
     }
 
     /**
      * @param  list<string>  $tokens
-     * @return array<string, array{kind: string, status: string, createdAt: DateTime, expiresAt: DateTime, fulfilledAt: DateTime|null, retrievedAt: DateTime|null}>
+     * @return array<string, SecretStatusSnapshot>
      */
     public function getStatusesByTokens(array $tokens): array
     {
@@ -521,23 +515,20 @@ class SecretService
             $fulfilledAt = $this->readNullableDateTimeField($row['fulfilled_at'] ?? null);
             $retrievedAt = $this->readNullableDateTimeField($row['retrieved_at'] ?? null);
 
-            $statuses[$kind . ':' . $token] = [
-                'kind' => $kind,
-                'status' => $this->resolveStatus($kind, $expiresAt, $fulfilledAt, $retrievedAt),
-                'createdAt' => $this->readDateTimeField($row['created_at']),
-                'expiresAt' => $expiresAt,
-                'fulfilledAt' => $fulfilledAt,
-                'retrievedAt' => $retrievedAt,
-            ];
+            $statuses[$kind . ':' . $token] = new SecretStatusSnapshot(
+                kind: $kind,
+                status: $this->resolveStatus($kind, $expiresAt, $fulfilledAt, $retrievedAt),
+                createdAt: $this->readDateTimeField($row['created_at']),
+                expiresAt: $expiresAt,
+                fulfilledAt: $fulfilledAt,
+                retrievedAt: $retrievedAt,
+            );
         }
 
         return $statuses;
     }
 
-    /**
-     * @return array{kind: string, status: string, createdAt: DateTime, expiresAt: DateTime, fulfilledAt: DateTime|null, retrievedAt: DateTime|null}|null
-     */
-    private function loadStatus(string $kind, string $token): ?array
+    private function loadStatus(string $kind, string $token): ?SecretStatusSnapshot
     {
         $connection = $this->secretStatusConnector->getEntityManager()->getConnection();
 
@@ -563,14 +554,14 @@ class SecretService
 
         $status = $this->resolveStatus($kind, $expiresAt, $fulfilledAt, $retrievedAt);
 
-        return [
-            'kind' => $kind,
-            'status' => $status,
-            'createdAt' => $createdAt,
-            'expiresAt' => $expiresAt,
-            'fulfilledAt' => $fulfilledAt,
-            'retrievedAt' => $retrievedAt,
-        ];
+        return new SecretStatusSnapshot(
+            kind: $kind,
+            status: $status,
+            createdAt: $createdAt,
+            expiresAt: $expiresAt,
+            fulfilledAt: $fulfilledAt,
+            retrievedAt: $retrievedAt,
+        );
     }
 
     private function resolveStatus(string $kind, DateTime $expiresAt, ?DateTime $fulfilledAt, ?DateTime $retrievedAt): string
@@ -723,12 +714,12 @@ class SecretService
         }
 
         $this->sseService->sendEvent($channel, self::SSE_EVENT_TYPE, [
-            'status' => $payload['status'],
+            'status' => $payload->status,
             'kind' => $kind,
-            'created_at' => $payload['createdAt']->format(DATE_ATOM),
-            'expires_at' => $payload['expiresAt']->format(DATE_ATOM),
-            'fulfilled_at' => $payload['fulfilledAt']?->format(DATE_ATOM),
-            'retrieved_at' => $payload['retrievedAt']?->format(DATE_ATOM),
+            'created_at' => $payload->createdAt->format(DATE_ATOM),
+            'expires_at' => $payload->expiresAt->format(DATE_ATOM),
+            'fulfilled_at' => $payload->fulfilledAt?->format(DATE_ATOM),
+            'retrieved_at' => $payload->retrievedAt?->format(DATE_ATOM),
         ]);
     }
 
