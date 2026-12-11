@@ -28,6 +28,7 @@ use rg\injektor\attributes\Inject;
 use rg\injektor\attributes\Param;
 use rg\injektor\attributes\Service;
 use Throwable;
+use esn\core\helper\StringHelper;
 
 #[Service]
 class SecretService
@@ -743,21 +744,21 @@ class SecretService
 
     private function assertNonceLength(string $nonce): void
     {
-        if (strlen($nonce) !== self::NONCE_LENGTH) {
+        if (StringHelper::length($nonce) !== self::NONCE_LENGTH) {
             throw new InvalidArgumentException('Invalid nonce length');
         }
     }
 
     private function assertPubkeyLength(string $pubkey): void
     {
-        if (strlen($pubkey) !== self::PUBKEY_LENGTH) {
+        if (StringHelper::length($pubkey) !== self::PUBKEY_LENGTH) {
             throw new InvalidArgumentException('Invalid public key length');
         }
     }
 
     private function assertCiphertextSize(string $ciphertext): void
     {
-        $len = strlen($ciphertext);
+        $len = StringHelper::length($ciphertext);
         if ($len === 0 || $len > self::MAX_CIPHERTEXT_BYTES) {
             throw new InvalidArgumentException('Invalid ciphertext size');
         }
@@ -768,7 +769,7 @@ class SecretService
         if ($maxBytes <= 0) {
             throw new InvalidArgumentException('Attachments are not allowed');
         }
-        $len = strlen($attachmentCiphertext);
+        $len = StringHelper::length($attachmentCiphertext);
         if ($len === 0 || $len > $maxBytes) {
             throw new InvalidArgumentException('Invalid attachment size');
         }
@@ -776,7 +777,7 @@ class SecretService
 
     private function assertAttachmentMetaSize(string $attachmentMeta): void
     {
-        $len = strlen($attachmentMeta);
+        $len = StringHelper::length($attachmentMeta);
         if ($len === 0 || $len > self::MAX_ATTACHMENT_META_BYTES) {
             throw new InvalidArgumentException('Invalid attachment meta size');
         }

@@ -13,6 +13,7 @@ use esn\core\Functions;
 use esn\core\http\Request;
 use rg\injektor\attributes\Inject;
 use rg\injektor\attributes\Service;
+use esn\core\helper\StringHelper;
 
 #[Service]
 class SecretsApiKeyService
@@ -29,7 +30,7 @@ class SecretsApiKeyService
     public function extractPresentedKey(Request $request): ?string
     {
         $header = $request->getHeader('Authorization');
-        if ($header === null || trim($header) === '') {
+        if ($header === null || StringHelper::trim($header) === '') {
             return null;
         }
 
@@ -37,7 +38,7 @@ class SecretsApiKeyService
             return null;
         }
 
-        if (preg_match('/^Bearer\s+(\S+)$/i', trim($header), $matches) !== 1) {
+        if (preg_match('/^Bearer\s+(\S+)$/i', StringHelper::trim($header), $matches) !== 1) {
             return '';
         }
 

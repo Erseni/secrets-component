@@ -21,7 +21,7 @@ final class SecretsValidators
         if ($decoded === null) {
             return 'Must be valid base64';
         }
-        $len = strlen($decoded);
+        $len = StringHelper::length($decoded);
         if ($len < $minBytes || $len > $maxBytes) {
             return 'Invalid byte length';
         }
@@ -37,7 +37,7 @@ final class SecretsValidators
         if ($decoded === null) {
             return 'Must be valid base64';
         }
-        if (strlen($decoded) !== $expectedBytes) {
+        if (StringHelper::length($decoded) !== $expectedBytes) {
             return 'Expected ' . $expectedBytes . ' bytes';
         }
         return null;
@@ -110,7 +110,7 @@ final class SecretsValidators
             return false;
         }
 
-        return strlen($value) > intdiv($maxBytes * 4, 3) + 4;
+        return StringHelper::length($value) > intdiv($maxBytes * 4, 3) + 4;
     }
 
     public static function validateTtl(mixed $value, int $maxSeconds = SecretService::DEFAULT_MAX_TTL_SECONDS): ?string
