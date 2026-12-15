@@ -47,7 +47,7 @@ curl -s https://secrets.example.com/send | grep build-sha
 
 ## License
 
-AGPL-3.0-or-later. See [LICENSE](LICENSE).
+The `vault-ask` CLI and MCP server in [`cli/`](cli) (npm package `@erseni/vault-ask`) is licensed under MIT, see [cli/LICENSE](cli/LICENSE). Everything else in this repository, including the server component, is licensed under AGPL-3.0-or-later, see [LICENSE](LICENSE).
 
 ## Security disclosure
 
