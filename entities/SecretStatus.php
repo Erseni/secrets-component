@@ -11,11 +11,13 @@ use Doctrine\ORM\Mapping\Index;
 use Doctrine\ORM\Mapping\Table;
 use Doctrine\ORM\Mapping\UniqueConstraint;
 use esn\core\database\DatabaseEntity;
+use esn\core\query\CachedEntity;
 
 #[Table(name: 'secrets.secret_status')]
 #[Index(name: 'secret_status_expires_at_idx', columns: ['expires_at'])]
 #[UniqueConstraint(name: 'secret_status_kind_token_uq', columns: ['kind', 'token'])]
 #[Entity]
+#[CachedEntity(lists: ['token'])]
 class SecretStatus extends DatabaseEntity
 {
     public const string KIND_SECRET = 'secret';

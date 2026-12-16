@@ -47,7 +47,7 @@ Constants live in `SecretService.php` (`RATE_LIMIT_WRITE_PER_MINUTE`, `RATE_LIMI
 | Business | unlimited |
 | every plan | at most 60 per minute (technical cap, APCu per worker like the rest of this layer) |
 
-The daily count lives in Postgres (`vault.api_key_usage`, one row per account and day, incremented atomically), so it holds across workers and restarts. Only the current day is needed: the daily vault job `CleanupApiKeyUsage` deletes every row of an earlier UTC day. A denied request answers `429` with `Retry-After` until the next UTC day or the end of the minute window.
+The daily count lives in Postgres (`vault.api_key_usage`, one row per account and day, incremented atomically), so it holds across workers and restarts. Only the current day is needed: the daily vault job `ApiKeyController::cleanupUsage` deletes every row of an earlier UTC day. A denied request answers `429` with `Retry-After` until the next UTC day or the end of the minute window.
 
 ## Rationale for write < read < status
 

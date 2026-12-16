@@ -27,8 +27,11 @@ use InvalidArgumentException;
 use rg\injektor\attributes\Inject;
 use rg\injektor\attributes\Param;
 use rg\injektor\attributes\Service;
+use LogicException;
 use Throwable;
 use esn\core\helper\StringHelper;
+use esn\core\query\CachedTableWrite;
+use esn\core\helper\ArrayHelper;
 
 #[Service]
 class SecretService
@@ -387,12 +390,12 @@ class SecretService
     protected function deleteExpiredReturningTokens(Connection $connection, string $table, string $condition, array $parameters): array
     {
         return $this->drainReturningTokens($table, function () use ($connection, $table, $condition, $parameters): array {
-            /** @var list<string> */
-            return PostgresDml::executeReturning(
-                $connection,
-                $this->buildBatchDelete($connection, $table, $condition, $parameters),
-                ['token'],
-            )->fetchFirstColumn();
+            $delete = $this->buildBatchDelete($connection, $table, $condition, $parameters);
+
+            return ArrayHelper::map(
+                CachedTableWrite::returning($this->secretStatusConnector->getEntityManager(), $delete->getSQL(), $delete->getParameters(), $delete->getParameterTypes(), ['token']),
+                static fn(array $row): string => StringHelper::toStringOrNull($row['token'] ?? null) ?? throw new LogicException('Das Löschen in ' . $table . ' lieferte eine Zeile ohne Token'),
+            );
         });
     }
 
@@ -529,6 +532,19 @@ class SecretService
         return $statuses;
     }
 
+    /**
+     * @param  list<string>  $tokens
+     * @return list<SecretStatus>
+     */
+    public function findStatusRowsByTokens(array $tokens): array
+    {
+        if ($tokens === []) {
+            return [];
+        }
+
+        return ArrayHelper::values($this->secretStatusConnector->findByQuery($this->secretStatusConnector->getQueryBuilderWhereIn('token', $tokens)));
+    }
+
     private function loadStatus(string $kind, string $token): ?SecretStatusSnapshot
     {
         $connection = $this->secretStatusConnector->getEntityManager()->getConnection();
@@ -624,13 +640,10 @@ class SecretService
     {
         try {
             $connection = $this->secretStatusConnector->getEntityManager()->getConnection();
-            $row = PostgresDml::executeReturning(
-                $connection,
-                $this->buildStatusTransition($connection, SecretStatus::KIND_REQUEST, $token, 'fulfilled_at'),
-                ['fulfilled_at'],
-            )->fetchAssociative();
+            $transition = $this->buildStatusTransition($connection, SecretStatus::KIND_REQUEST, $token, 'fulfilled_at');
+            $rows = CachedTableWrite::returning($this->secretStatusConnector->getEntityManager(), $transition->getSQL(), $transition->getParameters(), $transition->getParameterTypes(), ['fulfilled_at']);
 
-            if ($row === false) {
+            if ($rows === []) {
                 return;
             }
 
@@ -645,13 +658,10 @@ class SecretService
     {
         try {
             $connection = $this->secretStatusConnector->getEntityManager()->getConnection();
-            $row = PostgresDml::executeReturning(
-                $connection,
-                $this->buildStatusTransition($connection, $kind, $token, 'retrieved_at'),
-                ['retrieved_at'],
-            )->fetchAssociative();
+            $transition = $this->buildStatusTransition($connection, $kind, $token, 'retrieved_at');
+            $rows = CachedTableWrite::returning($this->secretStatusConnector->getEntityManager(), $transition->getSQL(), $transition->getParameters(), $transition->getParameterTypes(), ['retrieved_at']);
 
-            if ($row === false) {
+            if ($rows === []) {
                 return;
             }
 
