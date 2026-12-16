@@ -19,6 +19,7 @@ final readonly class SecretInput
         private ?string $attachment_ciphertext,
         private ?string $attachment_nonce,
         private ?string $attachment_meta,
+        private bool $password_protected = false,
     ) {}
 
     public function getEncodedCiphertext(): string
@@ -39,6 +40,11 @@ final readonly class SecretInput
     public function getTtlSeconds(): int
     {
         return $this->ttl_seconds;
+    }
+
+    public function isPasswordProtected(): bool
+    {
+        return $this->password_protected;
     }
 
     public function getAttachment(): SecretAttachment

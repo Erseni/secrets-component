@@ -148,6 +148,7 @@ class Create extends ApiApplication implements FormValidation, ProofOfWork, Rate
                 $attachment->decodedNonce(),
                 $attachment->decodedMeta(),
                 $this->getMaxAttachmentBytes(),
+                $input->isPasswordProtected(),
             );
 
             $this->notifySecretCreated($secret->getToken());

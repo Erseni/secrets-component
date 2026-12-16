@@ -15,5 +15,6 @@ final readonly class SecretStatusSnapshot
         public DateTime $expiresAt,
         public ?DateTime $fulfilledAt,
         public ?DateTime $retrievedAt,
+        public bool $passwordProtected = false,
     ) {}
 }

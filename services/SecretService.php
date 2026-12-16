@@ -134,6 +134,7 @@ class SecretService
         ?string $attachmentNonce = null,
         ?string $attachmentMeta = null,
         int $maxAttachmentBytes = self::DEFAULT_MAX_ATTACHMENT_BYTES,
+        bool $passwordProtected = false,
     ): Secret {
         $this->assertNonceLength($nonce);
         $this->assertCiphertextSize($ciphertext);
@@ -163,7 +164,7 @@ class SecretService
         }
 
         $this->secretConnector->create($secret);
-        $this->createStatusRow(SecretStatus::KIND_SECRET, $secret->getToken(), $expiresAt);
+        $this->createStatusRow(SecretStatus::KIND_SECRET, $secret->getToken(), $expiresAt, $passwordProtected);
         $this->incrementStat(SecretStat::METRIC_SECRETS_SENT);
 
         return $secret;
@@ -203,7 +204,7 @@ class SecretService
         $request->setExpiresAt($expiresAt);
 
         $this->secretRequestConnector->create($request);
-        $this->createStatusRow(SecretStatus::KIND_REQUEST, $request->getToken(), $expiresAt);
+        $this->createStatusRow(SecretStatus::KIND_REQUEST, $request->getToken(), $expiresAt, false);
         $this->incrementStat(SecretStat::METRIC_REQUESTS_CREATED);
 
         return $request;
@@ -550,7 +551,7 @@ class SecretService
         $connection = $this->secretStatusConnector->getEntityManager()->getConnection();
 
         $row = $connection->createQueryBuilder()
-            ->select('created_at', 'expires_at', 'fulfilled_at', 'retrieved_at')
+            ->select('created_at', 'expires_at', 'fulfilled_at', 'retrieved_at', 'password_protected')
             ->from('secrets.secret_status')
             ->where('kind = :kind')
             ->andWhere('token = :token')
@@ -578,6 +579,7 @@ class SecretService
             expiresAt: $expiresAt,
             fulfilledAt: $fulfilledAt,
             retrievedAt: $retrievedAt,
+            passwordProtected: (bool) $row['password_protected'],
         );
     }
 
@@ -601,13 +603,14 @@ class SecretService
         return sprintf('%s:%s', $prefix, $token);
     }
 
-    private function createStatusRow(string $kind, string $token, DateTime $expiresAt): void
+    private function createStatusRow(string $kind, string $token, DateTime $expiresAt, bool $passwordProtected): void
     {
         try {
             $status = new SecretStatus();
             $status->setKind($kind);
             $status->setToken($token);
             $status->setExpiresAt($expiresAt);
+            $status->setPasswordProtected($passwordProtected);
             $this->secretStatusConnector->create($status);
         } catch (Throwable $e) {
             $this->secretLogger->logException($e);

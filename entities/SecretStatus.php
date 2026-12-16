@@ -39,6 +39,9 @@ class SecretStatus extends DatabaseEntity
     #[Column(type: 'datetime', nullable: true)]
     protected ?DateTime $retrievedAt = null;
 
+    #[Column(type: 'boolean', options: ['default' => false])]
+    protected bool $passwordProtected = false;
+
     public function getKind(): string
     {
         return $this->kind;
@@ -87,5 +90,15 @@ class SecretStatus extends DatabaseEntity
     public function setRetrievedAt(?DateTime $retrievedAt): void
     {
         $this->retrievedAt = $retrievedAt;
+    }
+
+    public function isPasswordProtected(): bool
+    {
+        return $this->passwordProtected;
+    }
+
+    public function setPasswordProtected(bool $passwordProtected): void
+    {
+        $this->passwordProtected = $passwordProtected;
     }
 }

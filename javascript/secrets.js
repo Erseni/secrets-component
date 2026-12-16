@@ -112,6 +112,7 @@
     const PAGE_BASE = PROJECT_PREFIX;
     const APP_ORIGIN = window.location.origin;
     const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+    const AES_KEY_BYTES = 32;
     const CLIPBOARD_CLEAR_DELAY_MS = 30000;
 
     function notify(message, isError) {
@@ -126,15 +127,19 @@
         }));
     }
 
-    function reportSseError(message) {
+    function reportSecretsError(message, errorName) {
         const eh = getEHelper();
         if (eh && typeof eh.reportError === 'function') {
-            eh.reportError(message, null, { errorName: 'SecretsSseError' });
+            eh.reportError(message, null, { errorName: errorName });
             return;
         }
         if (window.console && typeof window.console.error === 'function') {
             window.console.error(message);
         }
+    }
+
+    function reportSseError(message) {
+        reportSecretsError(message, 'SecretsSseError');
     }
 
     function b64urlEncode(bytes) {
@@ -260,6 +265,18 @@
 
     function isValidBase64Url(text) {
         return typeof text === 'string' && text.length > 0 && BASE64URL_PATTERN.test(text);
+    }
+
+    function decodeFragmentBytes(text, expectedLength) {
+        if (!isValidBase64Url(text) || text.length % 4 === 1) {
+            return null;
+        }
+        const bytes = b64urlDecode(text);
+        return expectedLength === null || bytes.length === expectedLength ? bytes : null;
+    }
+
+    function parseFragmentIterations(text) {
+        return text === String(PBKDF2_ITERATIONS) ? PBKDF2_ITERATIONS : null;
     }
 
     function stringToBytes(value) {
@@ -526,7 +543,20 @@
         return new Uint8Array(bits);
     }
 
+    function hasPasswordDialog() {
+        const dialog = document.getElementById('secrets-password-dialog');
+        return dialog !== null
+            && dialog.querySelector('[data-role="secrets-password-dialog-input"]') !== null
+            && dialog.querySelector('[data-role="secrets-password-dialog-unlock"]') !== null;
+    }
+
     function promptForPassword(errorMessage) {
+        const closingDialog = document.getElementById('secrets-password-dialog');
+        if (closingDialog && closingDialog.hasAttribute('closing')) {
+            return new Promise((resolve) => {
+                closingDialog.addEventListener('dialog-close', () => resolve(promptForPassword(errorMessage)), { once: true });
+            });
+        }
         return new Promise((resolve) => {
             const dialog = document.getElementById('secrets-password-dialog');
             if (!dialog) {
@@ -592,10 +622,10 @@
         });
     }
 
-    async function decryptWithPasswordLoop(fragmentKeyBytes, saltBytes, iterations, ciphertextBytes, nonceBytes) {
+    async function decryptWithPasswordLoop(initialPassword, fragmentKeyBytes, saltBytes, iterations, ciphertextBytes, nonceBytes) {
         let lastError = null;
         for (let attempt = 0; attempt < 10; attempt += 1) {
-            const password = await promptForPassword(lastError);
+            const password = attempt === 0 ? initialPassword : await promptForPassword(lastError);
             if (password === null) {
                 return null;
             }
@@ -712,8 +742,7 @@
         };
     }
 
-    async function ecDecryptFromSender(myPrivatePkcs8Bytes, senderPublicBytes, ciphertextBytes, nonceBytes) {
-        const myPrivate = await importX25519PrivateKey(myPrivatePkcs8Bytes);
+    async function ecDecryptFromSender(myPrivate, senderPublicBytes, ciphertextBytes, nonceBytes) {
         const senderPublic = await importX25519PublicKey(senderPublicBytes);
         const aesKey = await deriveSharedAesKey(myPrivate, senderPublic);
         const plain = await window.crypto.subtle.decrypt(
@@ -1705,6 +1734,7 @@
                     ciphertext: b64urlEncode(ciphertext),
                     nonce: b64urlEncode(nonce),
                     ttl_seconds: ttl,
+                    password_protected: saltParam !== null,
                 };
 
                 const attachmentFields = await buildAttachmentFields(attachmentInput, encryptionKey);
@@ -1761,6 +1791,18 @@
         }
     }
 
+    async function isSecretPasswordProtected(token) {
+        try {
+            const status = await apiGet(statusEndpointFor('secret', token));
+            return status.password_protected === true;
+        } catch (error) {
+            if (error.status === 404) {
+                return false;
+            }
+            throw error;
+        }
+    }
+
     function initViewPage(root) {
         const token = root.getAttribute('data-secrets-token');
         const revealCard = queryRole(root, 'secrets-reveal-card');
@@ -1775,10 +1817,14 @@
         const keyParam = getFragmentParam('k');
         const saltParam = getFragmentParam('s');
         const itersParam = getFragmentParam('i');
-        const needsPassword = saltParam !== null && itersParam !== null;
+        const needsPassword = window.location.hash.includes('&');
+        const fragmentKeyBytes = decodeFragmentBytes(keyParam, AES_KEY_BYTES);
+        const saltBytes = needsPassword ? decodeFragmentBytes(saltParam, PBKDF2_SALT_BYTES) : null;
+        const iters = needsPassword ? parseFragmentIterations(itersParam) : null;
+        const passwordPartsInvalid = needsPassword && (saltBytes === null || iters === null);
 
-        if (!token || !isValidBase64Url(keyParam) || (needsPassword && !isValidBase64Url(saltParam))) {
-            if (keyParam && !isValidBase64Url(keyParam)) {
+        if (!token || fragmentKeyBytes === null || passwordPartsInvalid) {
+            if (keyParam) {
                 if (typeof window.console !== 'undefined' && typeof window.console.warn === 'function') {
                     window.console.warn('secrets-component: fragment value has invalid format');
                 }
@@ -1786,6 +1832,13 @@
             }
             setHidden(revealCard, true);
             setHidden(fragmentMissing, false);
+            return;
+        }
+
+        if (needsPassword && !hasPasswordDialog()) {
+            reportSecretsError('secrets-component: password dialog markup is missing on the view page', 'SecretsPasswordDialogMissing');
+            notify(t('fallbackError'), true);
+            setHidden(revealCard, true);
             return;
         }
 
@@ -1801,6 +1854,18 @@
             let retrievedCiphertext;
             let retrievedNonce;
             try {
+                if (!needsPassword && await isSecretPasswordProtected(token)) {
+                    notify(t('incompleteLinkError'), true);
+                    setHidden(revealCard, true);
+                    setHidden(fragmentMissing, false);
+                    return;
+                }
+
+                const initialPassword = needsPassword ? await promptForPassword(null) : null;
+                if (needsPassword && initialPassword === null) {
+                    return;
+                }
+
                 const data = await apiPost(API_BASE + '/' + token + '/retrieve', {});
                 const ciphertextB64 = data.ciphertext;
                 const nonceB64 = data.nonce;
@@ -1809,7 +1874,6 @@
                 }
                 retrievedCiphertext = b64urlDecode(ciphertextB64);
                 retrievedNonce = b64urlDecode(nonceB64);
-                const fragmentKeyBytes = b64urlDecode(keyParam);
 
                 if (!needsPassword) {
                     const aesKey = await importAesKey(fragmentKeyBytes);
@@ -1826,13 +1890,8 @@
                     return;
                 }
 
-                const saltBytes = b64urlDecode(saltParam);
-                const iters = parseInt(itersParam, 10);
-                if (!Number.isFinite(iters) || iters < 100000 || iters > 2000000) {
-                    throw new Error(t('incompleteLinkError'));
-                }
-
                 const passwordResult = await decryptWithPasswordLoop(
+                    initialPassword,
                     fragmentKeyBytes,
                     saltBytes,
                     iters,
@@ -2269,8 +2328,10 @@
 
         attachStatusTracker(root, token, 'request');
 
-        if (!token || !isValidBase64Url(privateParam)) {
-            if (privateParam && !isValidBase64Url(privateParam)) {
+        const privateBytes = decodeFragmentBytes(privateParam, null);
+
+        if (!token || privateBytes === null) {
+            if (privateParam) {
                 if (typeof window.console !== 'undefined' && typeof window.console.warn === 'function') {
                     window.console.warn('secrets-component: fragment value has invalid format');
                 }
@@ -2296,6 +2357,24 @@
                     throw new Error(t('unsupportedBrowserMessage'));
                 }
 
+                let privateKey;
+                try {
+                    privateKey = await importX25519PrivateKey(privateBytes);
+                } catch (importError) {
+                    if (importError.name !== 'DataError') {
+                        reportSecretsError('secrets-component: fragment key import failed: ' + importError.name, importError.name);
+                        notify(t('fallbackError'), true);
+                        return;
+                    }
+                    if (typeof window.console !== 'undefined' && typeof window.console.warn === 'function') {
+                        window.console.warn('secrets-component: fragment key cannot be imported', importError);
+                    }
+                    notify(t('incompleteLinkError'), true);
+                    setHidden(revealCard, true);
+                    setHidden(fragmentMissing, false);
+                    return;
+                }
+
                 const data = await apiPost(API_BASE + '/requests/' + token + '/fulfillment/retrieve', {});
                 const fillerPubB64 = data.filler_pub;
                 const ciphertextB64 = data.ciphertext;
@@ -2304,11 +2383,10 @@
                     throw new Error(t('serverResponseIncomplete'));
                 }
 
-                const privateBytes = b64urlDecode(privateParam);
                 const fillerPub = b64urlDecode(fillerPubB64);
                 const ciphertext = b64urlDecode(ciphertextB64);
                 const nonce = b64urlDecode(nonceB64);
-                const decrypted = await ecDecryptFromSender(privateBytes, fillerPub, ciphertext, nonce);
+                const decrypted = await ecDecryptFromSender(privateKey, fillerPub, ciphertext, nonce);
 
                 const bundle = unpackBundle(bytesToString(decrypted.plaintext));
                 setText(plaintextDisplay, bundle.plaintext);

@@ -66,6 +66,7 @@ class GetStatus extends ApiApplication implements RateLimit, PubliclyAccessibleE
                 'created_at' => $status->createdAt->format(DATE_ATOM),
                 'expires_at' => $status->expiresAt->format(DATE_ATOM),
                 'retrieved_at' => $status->retrievedAt?->format(DATE_ATOM),
+                'password_protected' => $status->passwordProtected,
             ];
         } catch (Throwable $e) {
             $this->secretLogger->logException($e);
