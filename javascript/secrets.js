@@ -93,9 +93,7 @@
                 return i18nCache;
             }
         } catch (parseError) {
-            if (window.console && typeof window.console.warn === 'function') {
-                window.console.warn('secrets-i18n: JSON parse failed, using EN defaults', parseError);
-            }
+            reportSecretsError('secrets-i18n: JSON parse failed, using EN defaults', 'SecretsI18nError', parseError);
         }
         i18nCache = Object.assign({}, I18N_DEFAULTS);
         return i18nCache;
@@ -114,6 +112,7 @@
     const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
     const AES_KEY_BYTES = 32;
     const CLIPBOARD_CLEAR_DELAY_MS = 30000;
+    const CLIPBOARD_WRITE_TRIGGERS = '[data-role="secrets-copy"], [data-role="secrets-copy-plaintext"], [data-role="secrets-copy-fulfill"], [data-role="secrets-copy-retrieve"]';
 
     function notify(message, isError) {
         const eh = getEHelper();
@@ -127,19 +126,19 @@
         }));
     }
 
-    function reportSecretsError(message, errorName) {
+    function reportSecretsError(message, errorName, cause) {
         const eh = getEHelper();
         if (eh && typeof eh.reportError === 'function') {
-            eh.reportError(message, null, { errorName: errorName });
+            eh.reportError(message, null, { errorName: errorName, cause: cause });
             return;
         }
         if (window.console && typeof window.console.error === 'function') {
-            window.console.error(message);
+            window.console.error(message, cause);
         }
     }
 
-    function reportSseError(message) {
-        reportSecretsError(message, 'SecretsSseError');
+    function reportSseError(message, cause) {
+        reportSecretsError(message, 'SecretsSseError', cause);
     }
 
     function b64urlEncode(bytes) {
@@ -256,11 +255,7 @@
         if (index !== -1) {
             activeObjectUrls.splice(index, 1);
         }
-        try {
-            URL.revokeObjectURL(url);
-        } catch (revokeError) {
-            void revokeError;
-        }
+        URL.revokeObjectURL(url);
     }
 
     function isValidBase64Url(text) {
@@ -1036,6 +1031,7 @@
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             try {
                 await navigator.clipboard.writeText(text);
+                releaseClipboardClearGesture();
                 return { success: true, usedClipboardApi: true };
             } catch (clipboardError) {
                 return { success: false, usedClipboardApi: false };
@@ -1077,6 +1073,60 @@
 
     let clipboardClearTimer = null;
 
+    async function clearClipboard() {
+        try {
+            await navigator.clipboard.writeText('');
+        } catch (clearError) {
+            reportSecretsError('secrets: clearing the clipboard failed', 'SecretsClipboardClearError', clearError);
+            return;
+        }
+        notify(t('clipboardCleared'), false);
+    }
+
+    async function clearClipboardWithoutGesture() {
+        try {
+            await navigator.clipboard.writeText('');
+        } catch (clearError) {
+            if (clearError instanceof DOMException && clearError.name === 'NotAllowedError') {
+                awaitClipboardClearGesture();
+                return;
+            }
+            reportSecretsError('secrets: clearing the clipboard failed', 'SecretsClipboardClearError', clearError);
+            return;
+        }
+        notify(t('clipboardCleared'), false);
+    }
+
+    function clearClipboardOnceFocused() {
+        if (!document.hasFocus()) {
+            window.addEventListener('focus', clearClipboardOnceFocused, { once: true });
+            return;
+        }
+        clearClipboardWithoutGesture();
+    }
+
+    function clearClipboardOnGesture(event) {
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+            return;
+        }
+        if (event.target instanceof Element && event.target.closest(CLIPBOARD_WRITE_TRIGGERS)) {
+            return;
+        }
+        releaseClipboardClearGesture();
+        clearClipboard();
+    }
+
+    function awaitClipboardClearGesture() {
+        document.addEventListener('click', clearClipboardOnGesture, true);
+        document.addEventListener('keydown', clearClipboardOnGesture, true);
+    }
+
+    function releaseClipboardClearGesture() {
+        document.removeEventListener('click', clearClipboardOnGesture, true);
+        document.removeEventListener('keydown', clearClipboardOnGesture, true);
+        window.removeEventListener('focus', clearClipboardOnceFocused);
+    }
+
     function scheduleClipboardClear() {
         if (!(navigator.clipboard && typeof navigator.clipboard.writeText === 'function')) {
             return;
@@ -1084,14 +1134,9 @@
         if (clipboardClearTimer !== null) {
             window.clearTimeout(clipboardClearTimer);
         }
-        clipboardClearTimer = window.setTimeout(async () => {
-            try {
-                await navigator.clipboard.writeText('');
-                notify(t('clipboardCleared'), false);
-            } catch (clearError) {
-                void clearError;
-            }
+        clipboardClearTimer = window.setTimeout(() => {
             clipboardClearTimer = null;
+            clearClipboardOnceFocused();
         }, CLIPBOARD_CLEAR_DELAY_MS);
     }
 
@@ -1329,11 +1374,11 @@
                 reconnectTimer = null;
             }
             if (eventSource) {
-                try { eventSource.close(); } catch (closeError) { void closeError; }
+                eventSource.close();
                 eventSource = null;
             }
             if (abortController) {
-                try { abortController.abort(); } catch (abortError) { void abortError; }
+                abortController.abort();
             }
         };
 
@@ -1372,13 +1417,18 @@
                     return;
                 }
                 if (!response.ok) {
+                    const contentType = response.headers.get('Content-Type') || '';
+                    const detail = contentType.indexOf('application/json') !== -1
+                        ? extractError(await response.json(), response.status)
+                        : 'no JSON body';
+                    reportSecretsError('Secrets status lookup for a ' + kind + ' responded ' + response.status + ': ' + detail, 'SecretsStatusError');
                     return;
                 }
                 const json = await response.json();
                 const data = (json && json.data) ? json.data : json;
                 handlePayload(data);
             } catch (fetchError) {
-                void fetchError;
+                reportSecretsError('Secrets status lookup for a ' + kind + ' failed', 'SecretsStatusError', fetchError);
             } finally {
                 inFlight = false;
             }
@@ -1401,7 +1451,7 @@
                 reconnectTimer = null;
             }
             if (eventSource) {
-                try { eventSource.close(); } catch (closeError) { void closeError; }
+                eventSource.close();
                 eventSource = null;
             }
         };
@@ -1481,7 +1531,7 @@
                     const data = JSON.parse(event.data);
                     handlePayload(data);
                 } catch (parseError) {
-                    void parseError;
+                    reportSseError('Secrets status stream for a ' + kind + ' delivered an unusable status event', parseError);
                 }
             });
             eventSource.addEventListener('error', () => {
@@ -1490,7 +1540,7 @@
                     return;
                 }
                 if (eventSource && eventSource.readyState === window.EventSource.CLOSED) {
-                    try { eventSource.close(); } catch (closeError) { void closeError; }
+                    eventSource.close();
                     eventSource = null;
                     scheduleReconnect('stream closed by the server');
                 }
@@ -1585,7 +1635,7 @@
             const nonceBytes = b64urlDecode(nonceB64);
             fileBytes = await aesDecrypt(aesKey, cipherBytes, nonceBytes);
         } catch (attachmentError) {
-            void attachmentError;
+            reportSecretsError('secrets: the attachment could not be decrypted', 'SecretsAttachmentError', attachmentError);
             notify(t('attachmentDecryptFailed'), true);
             return;
         }
@@ -1652,33 +1702,27 @@
             });
         }
 
-        const prefillLabelParam = getFragmentParam('l');
-        if (prefillLabelParam && isValidBase64Url(prefillLabelParam) && labelInput) {
-            try {
-                const prefillLabel = sanitizeLabel(bytesToString(b64urlDecode(prefillLabelParam)));
-                if (prefillLabel !== '') {
-                    const applyLabel = () => {
-                        try {
-                            labelInput.value = prefillLabel;
-                        } catch (setterError) {
-                            if (window.console && typeof window.console.debug === 'function') {
-                                window.console.debug('secrets: label prefill setter failed', setterError && setterError.message);
-                            }
-                        }
-                    };
-                    if (window.customElements && typeof window.customElements.whenDefined === 'function') {
-                        window.customElements.whenDefined('ec-form-text').then(applyLabel);
-                    } else {
-                        applyLabel();
+        const prefillLabelBytes = decodeFragmentBytes(getFragmentParam('l'), null);
+        if (prefillLabelBytes !== null && labelInput) {
+            const prefillLabel = sanitizeLabel(bytesToString(prefillLabelBytes));
+            if (prefillLabel !== '') {
+                const applyLabel = () => {
+                    try {
+                        labelInput.value = prefillLabel;
+                    } catch (setterError) {
+                        reportSecretsError('secrets: label prefill setter failed', 'SecretsLabelPrefillError', setterError);
                     }
-                    if (advancedContainer && advancedToggle) {
-                        setHidden(advancedContainer, false);
-                        setHidden(advancedToggle, true);
-                        advancedToggle.setAttribute('aria-expanded', 'true');
-                    }
+                };
+                if (window.customElements && typeof window.customElements.whenDefined === 'function') {
+                    window.customElements.whenDefined('ec-form-text').then(applyLabel);
+                } else {
+                    applyLabel();
                 }
-            } catch (prefillError) {
-                void prefillError;
+                if (advancedContainer && advancedToggle) {
+                    setHidden(advancedContainer, false);
+                    setHidden(advancedToggle, true);
+                    advancedToggle.setAttribute('aria-expanded', 'true');
+                }
             }
         }
 
@@ -2175,19 +2219,16 @@
         }
         const agentFields = agentRequest !== null ? renderAgentRequest(root, agentRequest, plaintextInput) : [];
 
-        if (labelParam && isValidBase64Url(labelParam) && requestLabel && requestContext) {
-            try {
-                const decoded = sanitizeLabel(bytesToString(b64urlDecode(labelParam)));
-                if (decoded !== '') {
-                    setText(requestLabel, decoded);
-                    setHidden(requestContext, false);
-                }
-            } catch (labelError) {
-                void labelError;
+        const labelBytes = decodeFragmentBytes(labelParam, null);
+        if (labelBytes !== null && requestLabel && requestContext) {
+            const decoded = sanitizeLabel(bytesToString(labelBytes));
+            if (decoded !== '') {
+                setText(requestLabel, decoded);
+                setHidden(requestContext, false);
             }
         }
 
-        if (labelParam && isValidBase64Url(labelParam)) {
+        if (labelBytes !== null) {
             const expiredSendLink = queryRole(root, 'secrets-expired-send-link');
             if (expiredSendLink) {
                 const baseHref = expiredSendLink.getAttribute('href') || (PAGE_BASE + '/send');
@@ -2210,9 +2251,11 @@
             }
             startCountdown(countdownEl, countdownText, status.expires_at, lockFormOnExpiry);
         }).catch((statusError) => {
-            if (window.console && typeof window.console.debug === 'function') {
-                window.console.debug('secrets: status fetch failed, countdown unavailable', statusError && statusError.message);
+            if (statusError.status === 404) {
+                lockFormOnExpiry();
+                return;
             }
+            reportSecretsError('secrets: request status lookup failed, countdown unavailable', 'SecretsStatusError', statusError);
         });
 
         if (attachmentInput) {
@@ -2229,9 +2272,11 @@
                 .then(applyAttachmentCap)
                 .catch(() => apiGet(API_BASE + '/requests/' + token).then(applyAttachmentCap))
                 .catch((capError) => {
-                    if (window.console && typeof window.console.debug === 'function') {
-                        window.console.debug('secrets: attachment cap unavailable', capError && capError.message);
+                    if (capError.status === 404) {
+                        lockFormOnExpiry();
+                        return;
                     }
+                    reportSecretsError('secrets: attachment cap unavailable', 'SecretsAttachmentCapError', capError);
                     notify(t('fallbackError'), true);
                 });
             attachmentInput.addEventListener('change', () => setFieldError(attachmentInput, null));
@@ -2362,7 +2407,7 @@
                     privateKey = await importX25519PrivateKey(privateBytes);
                 } catch (importError) {
                     if (importError.name !== 'DataError') {
-                        reportSecretsError('secrets-component: fragment key import failed: ' + importError.name, importError.name);
+                        reportSecretsError('secrets-component: fragment key import failed: ' + importError.name, importError.name, importError);
                         notify(t('fallbackError'), true);
                         return;
                     }
@@ -2453,6 +2498,7 @@
             const parsed = JSON.parse(raw);
             return (parsed && typeof parsed === 'object') ? parsed : {};
         } catch (parseError) {
+            reportSecretsError('secrets: status list attribute ' + attribute + ' is not valid JSON', 'SecretsStatusListError', parseError);
             return {};
         }
     }
@@ -2483,7 +2529,7 @@
 
         const closeSource = () => {
             if (eventSource) {
-                try { eventSource.close(); } catch (closeError) { void closeError; }
+                eventSource.close();
                 eventSource = null;
             }
         };
@@ -2496,7 +2542,7 @@
             }
             closeSource();
             if (abortController) {
-                try { abortController.abort(); } catch (abortError) { void abortError; }
+                abortController.abort();
             }
         };
 
@@ -2597,7 +2643,7 @@
                 try {
                     onPayload(JSON.parse(event.data));
                 } catch (parseError) {
-                    void parseError;
+                    reportSseError('Secrets status list stream delivered an unusable ' + eventType + ' event', parseError);
                 }
             });
             eventSource.addEventListener('error', () => {
@@ -2738,7 +2784,7 @@
             try {
                 initStatusList(container);
             } catch (listError) {
-                void listError;
+                reportSecretsError('secrets: a status list could not be started', 'SecretsStatusListError', listError);
             }
         });
     }
