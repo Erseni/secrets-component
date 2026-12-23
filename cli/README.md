@@ -85,7 +85,7 @@ claude mcp add vault-ask -- vault-ask-mcp
 claude mcp add vault-ask -- npx -y @erseni/vault-ask mcp
 ```
 
-`vault-ask mcp` starts the same server as `vault-ask-mcp`, so `npx` needs no global installation.
+`vault-ask mcp` starts the same server as `vault-ask-mcp`, so `npx` needs no global installation. Called without any argument, `vault-ask` starts the server too when stdin is not a terminal, which is how an MCP client runs it; in a terminal it asks for a destination instead.
 
 ```json
 { "mcpServers": { "vault-ask": { "command": "vault-ask-mcp", "env": { "VAULT_ASK_API_KEY": "vak_..." } } } }

@@ -22,7 +22,8 @@ Usage:
   vault-ask [options] NAME [NAME ...] --env-file <path>
   vault-ask [options] NAME --file <path>
   vault-ask send [send options] [NAME] [--env-file <path> | --file <path> | -- <command> ...]
-  vault-ask mcp
+  vault-ask mcp         Start the MCP server over stdio. Without any argument
+                        this also happens when stdin is not a terminal.
 
 Destinations:
   -- <command>        Run the command with each value as an environment variable
@@ -264,11 +265,15 @@ export async function mainSend(argv) {
     return deliverSent(options, value);
 }
 
+export function startsMcpServer(argv, stdin) {
+    return argv[0] === 'mcp' || (argv.length === 0 && !stdin.isTTY);
+}
+
 export async function main(argv) {
     if (argv[0] === 'send') {
         return mainSend(argv.slice(1));
     }
-    if (argv[0] === 'mcp') {
+    if (startsMcpServer(argv, process.stdin)) {
         await serveStdio(VERSION);
         return 0;
     }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, before, test } from 'node:test';
+import { startsMcpServer } from '../lib/cli.js';
 import { FakeVault, VALID_API_KEY } from './support/fake-vault.js';
 import { CLI, startCli } from './support/run-cli.js';
 
@@ -170,19 +171,38 @@ test('send refuses an env file without a name before anything is created', async
     assert.equal(vault.createCalls.length, callsBefore);
 });
 
-test('mcp serves the MCP tools over stdio, so npx @erseni/vault-ask mcp starts the server', async () => {
-    const child = spawn(CLI, ['mcp'], { env: { ...process.env, ...env(), VAULT_ASK_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+async function assertServesMcp(args) {
+    const child = spawn(CLI, args, { env: { ...process.env, ...env(), VAULT_ASK_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
+    let stderr = '';
     child.stdout.on('data', (chunk) => {
         stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+        stderr += chunk;
     });
     const exited = new Promise((resolveExit) => child.on('close', resolveExit));
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } }) + '\n');
     child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
     const code = await exited;
 
+    assert.equal(code, 0, stderr);
     const responses = stdout.trim().split('\n').map((line) => JSON.parse(line));
-    assert.equal(code, 0);
     assert.equal(responses.find((response) => response.id === 1).result.serverInfo.name, 'vault-ask');
     assert.deepEqual(responses.find((response) => response.id === 2).result.tools.map((tool) => tool.name), ['request_secret', 'run_with_secret', 'send_secret']);
+}
+
+test('mcp serves the MCP tools over stdio, so npx @erseni/vault-ask mcp starts the server', async () => {
+    await assertServesMcp(['mcp']);
+});
+
+test('serves the MCP tools without any argument when stdin is a pipe, so npx @erseni/vault-ask starts the server', async () => {
+    await assertServesMcp([]);
+});
+
+test('starts the MCP server without any argument only when stdin is not a terminal', () => {
+    assert.equal(startsMcpServer([], { isTTY: true }), false);
+    assert.equal(startsMcpServer([], {}), true);
+    assert.equal(startsMcpServer(['mcp'], { isTTY: true }), true);
+    assert.equal(startsMcpServer(['TOKEN'], {}), false);
 });
